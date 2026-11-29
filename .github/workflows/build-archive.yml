@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      # 200 jobs; 10 at a time keeps the load on archive.org moderate (each job fetches 4 items at once).
+      # 207 jobs; 10 at a time keeps the load on archive.org moderate (each job fetches 4 items at once).
       max-parallel: 10
       matrix:
         include:
@@ -264,6 +264,13 @@ jobs:
           - { source: archive-org-pd-extended, shard: "147/150", tier: open }
           - { source: archive-org-pd-extended, shard: "148/150", tier: open }
           - { source: archive-org-pd-extended, shard: "149/150", tier: open }
+          - { source: tcp-religious, shard: "0/4", tier: open }
+          - { source: tcp-religious, shard: "1/4", tier: open }
+          - { source: tcp-religious, shard: "2/4", tier: open }
+          - { source: tcp-religious, shard: "3/4", tier: open }
+          - { source: standard-ebooks-religion, shard: "0/1", tier: open }
+          - { source: wikisource-christian, shard: "0/2", tier: open }
+          - { source: wikisource-christian, shard: "1/2", tier: open }
     # Skips every step when "only" names a different source (matrix values can't be used in a job-level if).
     env:
       SELECTED: ${{ github.event.inputs.only == '' || github.event.inputs.only == null || github.event.inputs.only == matrix.source }}
@@ -280,6 +287,8 @@ jobs:
         if: env.SELECTED == 'true'
         # -u: unbuffered, so progress shows in the log. --max-minutes leaves time to pack and upload
         # before the job timeout; anything not reached is listed as skipped in the manifest.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python -u tools/fetch.py "${{ matrix.source }}" --shard "${{ matrix.shard }}" --out dist --max-minutes 300
       - name: Pack (split under GitHub's 2 GB asset limit)
         if: env.SELECTED == 'true'

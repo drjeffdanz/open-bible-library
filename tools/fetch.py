@@ -19,8 +19,10 @@ Non-commercial (NC) material is never fetched: the library also feeds paid produ
 import argparse
 import csv
 import hashlib
+import html.parser as html_parser
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -67,10 +69,20 @@ def load_catalog():
     return {s["id"]: s for s in data["sources"]}
 
 
+def request_headers(url):
+    headers = {"User-Agent": USER_AGENT}
+    # In GitHub Actions, send the job token to raw.githubusercontent.com so the thousands of TCP file
+    # downloads count against the authenticated limit, not the much lower anonymous one.
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and urllib.parse.urlparse(url).hostname == "raw.githubusercontent.com":
+        headers["Authorization"] = f"token {token}"
+    return headers
+
+
 def http_get(url, retries=4, delay=1.0):
     for attempt in range(retries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            req = urllib.request.Request(url, headers=request_headers(url))
             with urllib.request.urlopen(req, timeout=120) as r:
                 data = r.read()
             time.sleep(delay)
@@ -583,6 +595,421 @@ def fetch_archive(src, out, limit, extended=False):
     m.save()
 
 
+# ---------------------------------------------------------------- Text Creation Partnership (EEBO, Evans, ECCO)
+
+# The TCP's hand-keyed transcriptions of early printed books: EEBO-TCP (English books 1473-1700),
+# Evans-TCP (early American imprints to 1800) and ECCO-TCP (18th-century British books). The TCP
+# says the texts are public domain and free of all restrictions (textpartnership.net FAQ 11), and
+# each file's TEI header dedicates it to the public domain under CC0. The per-text GitHub
+# repositories hold EEBO Phase I, Evans and ECCO; EEBO Phase II (about 35,000 texts) is only in the
+# TCP's Dropbox/Box bulk folders and is not fetched yet.
+TCP_INDEX = "https://raw.githubusercontent.com/textcreationpartnership/Texts/master/"
+TCP_RAW = "https://raw.githubusercontent.com/textcreationpartnership/{id}/master/{id}.xml"
+TEI_NS = "{http://www.tei-c.org/ns/1.0}"
+# Library of Congress subject headings that mark a work as Bible, theology, preaching, worship or church life.
+TCP_SUBJECT = re.compile(
+    r"bible|theolog|sermon|church|christian|catechism|creed|confession|prayer|devotion|puritan|bapti|"
+    r"presbyter|congregational|anabaptist|quaker|friends|reformation|\bgod\b|jesus|christ|salvation|"
+    r"predestination|sabbath|sacrament|lord's supper|psalm|hymn|religio|faith|grace|clergy|bishop|"
+    r"episcopacy|liturgy|common prayer|popery|catholic|papacy|antichrist|eschatolog|millennial|"
+    r"justification|covenant|apologetic|spiritual life|meditation|repentance|conversion|death|soul|"
+    r"holy spirit|trinity|atonement|heaven|hell|\bsin\b|jesuit|protestant|calvin|luther|arminian|"
+    r"socinian|antinomian|nonconform|dissenters|fasts and feasts|worship|ministry|pastoral|missions",
+    re.I)
+# Used only when a record has no subject headings (mostly ECCO-TCP): early modern spellings included.
+TCP_TITLE = re.compile(
+    r"sermon|scripture|gospel|\bgod|christ|iesus|jesus|diuin|divin|church|faith|prayer|psalm|catechism|"
+    r"confession|holy|sacrament|baptism|bapti|sabbath|salvation|soul|grace|repentance|heaven|apostle|"
+    r"prophet|bible|testament|spirit|religio|godly|meditation|devotion|deuotion|christian|puritan|"
+    r"antichrist|preach|theolog|hymn",
+    re.I)
+TCP_FREE = re.compile(r"creativecommons\.org/publicdomain/zero/1\.0|public domain", re.I)
+TCP_BLOCKS = {"p", "l", "head", "item", "ab", "closer", "opener", "salute", "signed", "dateline",
+              "byline", "argument", "epigraph", "trailer", "row", "lg", "sp", "speaker", "bibl", "q"}
+
+
+def tcp_ids():
+    """Every TCP text that has its own GitHub repository, from the TCP's own graball.sh list."""
+    script = http_get(TCP_INDEX + "graball.sh").decode("utf-8")
+    return re.findall(r"textcreationpartnership/([A-Z]\d+(?:\.\d+)?)/master/", script)
+
+
+def tcp_catalog():
+    """TCP.csv rows by TCP id (EEBO and Evans; ECCO texts are not listed and are judged by their header)."""
+    raw = http_get(TCP_INDEX + "TCP.csv").decode("utf-8")
+    return {r["TCP"]: r for r in csv.DictReader(io.StringIO(raw))}
+
+
+def tcp_topic(terms, title):
+    """'subject' or 'title' if the work is on a religious topic, else None."""
+    if terms.strip():
+        return "subject" if TCP_SUBJECT.search(terms) else None
+    return "title" if TCP_TITLE.search(title) else None
+
+
+def tei_text(elem):
+    """Plain text from a TEI <text> element: one line per paragraph, verse line or heading.
+    End-of-line hyphen markers are dropped and the word rejoined; marginal notes go in [brackets]."""
+    out, line = [], []
+
+    def flush():
+        s = re.sub(r"\s+", " ", "".join(line)).strip()
+        if s:
+            out.append(s)
+        line.clear()
+
+    def walk(e):
+        tag = e.tag.replace(TEI_NS, "")
+        if tag in ("pb", "milestone", "figDesc"):
+            pass
+        elif tag == "g" and "EOLhyphen" in (e.get("ref") or ""):
+            pass
+        elif tag == "gap":
+            line.append("〈…〉")
+        elif tag == "note":
+            line.append(" [" + re.sub(r"\s+", " ", "".join(e.itertext())).strip() + "] ")
+        else:
+            block = tag in TCP_BLOCKS
+            if block:
+                flush()
+            if e.text:
+                line.append(e.text)
+            for c in e:
+                walk(c)
+            if block:
+                flush()
+        if e.tail:
+            line.append(e.tail)
+
+    walk(elem)
+    flush()
+    return "\n".join(out) + "\n"
+
+
+def fetch_tcp_item(tid, row, out, src_id, m):
+    import xml.etree.ElementTree as ET
+    url = TCP_RAW.format(id=tid)
+    title_hint = (row or {}).get("Title", "")
+    terms = (row or {}).get("Terms", "")
+    if row is not None:
+        if row.get("Status") != "Free":
+            m.skip(tid, f"TCP.csv status {row.get('Status')!r}")
+            return
+        why = tcp_topic(terms, title_hint)
+        if not why:
+            m.skip(tid, "not on a Bible, theology or church topic")
+            return
+    try:
+        raw = http_get(url, delay=0.2)
+        root = ET.fromstring(raw)
+    except Exception as e:  # noqa: BLE001
+        m.skip(tid, f"download or XML parse failed: {e}")
+        return
+    header = root.find(f"{TEI_NS}teiHeader")
+    if header is None:
+        m.skip(tid, "no TEI header")
+        return
+    avail = header.find(f".//{TEI_NS}availability")
+    avail_text = " ".join(avail.itertext()) + " ".join(r.get("target", "") for r in avail.iter(f"{TEI_NS}ref")) if avail is not None else ""
+    if not TCP_FREE.search(avail_text) or re.search(r"non-?commercial|by-nc|all rights reserved", avail_text, re.I):
+        m.skip(tid, f"availability statement is not CC0/public domain: {avail_text[:120]!r}")
+        return
+    title = re.sub(r"\s+", " ", " ".join(header.find(f".//{TEI_NS}title").itertext())).strip() \
+        if header.find(f".//{TEI_NS}title") is not None else title_hint
+    if row is None:
+        kw = "; ".join(" ".join(t.itertext()) for t in header.iter(f"{TEI_NS}term"))
+        if not tcp_topic(kw, title):
+            m.skip(tid, "not on a Bible, theology or church topic")
+            return
+    first = lambda path: re.sub(r"\s+", " ", " ".join(header.find(path).itertext())).strip() \
+        if header.find(path) is not None else ""  # noqa: E731
+    author = first(f".//{TEI_NS}sourceDesc//{TEI_NS}author") or (row or {}).get("Author", "")
+    date = first(f".//{TEI_NS}sourceDesc//{TEI_NS}date") or (row or {}).get("Date", "")
+    body = root.find(f"{TEI_NS}text")
+    if body is None:
+        m.skip(tid, "no <text> element")
+        return
+    group = {"A": "eebo", "B": "eebo", "N": "evans", "K": "ecco"}.get(tid[0], "other")
+    dest = out / src_id / group / tid[:3]
+    dest.mkdir(parents=True, exist_ok=True)
+    xml_path = dest / f"{tid}.xml"
+    xml_path.write_bytes(raw)
+    txt_path = dest / f"{tid}.txt"
+    txt_path.write_text(
+        f"Title: {title}\nAuthor: {author}\nPublished: {date}\nTCP id: {tid}\n"
+        f"Source: {url}\n"
+        "Rights: Public domain. Keyed and encoded by the Text Creation Partnership, which dedicates "
+        "its transcriptions to the public domain (CC0 1.0). Original spelling is kept.\n\n"
+        + tei_text(body), encoding="utf-8")
+    m.add(xml_path, url, "CC0-1.0 (public domain)")
+    m.add(txt_path, url, "CC0-1.0 (public domain)")
+
+
+def fetch_tcp(src, out, limit):
+    m = Manifest(out / src["id"], src["id"], "CC0 1.0 / public domain (TCP availability statement, checked per text)")
+    cat = tcp_catalog()
+    ids = [x for i, x in enumerate(tcp_ids()) if in_shard(i)]
+    if limit:
+        ids = ids[:limit]
+    print(f"  {len(ids)} TCP texts in this shard")
+    done = 0
+    lock = threading.Lock()
+
+    def work(tid):
+        nonlocal done
+        if out_of_time():
+            m.skip(tid, "time budget reached; not fetched in this run")
+            return
+        fetch_tcp_item(tid, cat.get(tid), out, src["id"], m)
+        with lock:
+            done += 1
+            if done % 500 == 0:
+                print(f"  [{done}/{len(ids)}] {tid}")
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(work, ids))
+    m.save()
+
+
+# ---------------------------------------------------------------- Standard Ebooks
+
+# Standard Ebooks dedicates its own work to the public domain (CC0) and releases only texts it
+# believes are US public domain (standardebooks.org/about). Each epub's dc:rights says so and is checked.
+SE_BASE = "https://standardebooks.org"
+SE_KEEP_ALL = ("spirituality",)
+# Other shelves are searched too (Calvin's Institutes, Augustine's Confessions and Pascal sit under
+# Philosophy or Nonfiction); a book from them is kept only if a Library of Congress subject heading in its
+# epub names a religious topic.
+SE_FILTERED = ("philosophy", "nonfiction", "biography", "autobiography", "memoir", "poetry")
+SE_RELIGION = re.compile(
+    r"bible|theolog|sermon|christian|church|catechism|creed|prayer|devotion|puritan|\bgod\b|jesus|christ|"
+    r"religio|mystic|saints|hymn|psalm|spiritual|apologetic|salvation|faith|sacrament|clergy|missions|"
+    r"reformation|protestant|catholic|monast|quaker|friends, society", re.I)
+
+
+def se_list(subject):
+    slugs, page = [], 1
+    while True:
+        html = http_get(f"{SE_BASE}/subjects/{subject}?per-page=48&page={page}", delay=2).decode("utf-8", "replace")
+        found = [s for s in dict.fromkeys(re.findall(r'href="/ebooks/([a-z0-9-]+/[a-z0-9-]+(?:/[a-z0-9_-]+)?)"', html))
+                 if "/downloads" not in s and "/text" not in s]
+        new = [s for s in found if s not in slugs]
+        if not new:
+            return slugs
+        slugs.extend(new)
+        page += 1
+
+
+def fetch_standard_ebooks(src, out, limit):
+    m = Manifest(out / src["id"], src["id"], "CC0 1.0 / US public domain (dc:rights checked per book)")
+    keep_all, slugs = set(), []
+    for subj in SE_KEEP_ALL + SE_FILTERED:
+        for s in se_list(subj):
+            if subj in SE_KEEP_ALL:
+                keep_all.add(s)
+            if s not in slugs:
+                slugs.append(s)
+    if limit:
+        slugs = slugs[:limit]
+    print(f"  {len(slugs)} candidate books ({len(keep_all)} on the Spirituality shelf)")
+    for i, slug in enumerate(slugs):
+        name = slug.replace("/", "_")
+        url = f"{SE_BASE}/ebooks/{slug}/downloads/{name}.epub?source=download"
+        try:
+            blob = http_get(url, delay=2)
+            z = zipfile.ZipFile(io.BytesIO(blob))
+            opf = next(n for n in z.namelist() if n.endswith(".opf"))
+            meta = z.read(opf).decode("utf-8", "replace")
+        except Exception as e:  # noqa: BLE001
+            m.skip(slug, f"download or epub read failed: {e}")
+            continue
+        subjects = re.findall(r"<dc:subject[^>]*>([^<]*)</dc:subject>", meta)
+        if slug not in keep_all and not any(SE_RELIGION.search(x) and "fiction" not in x.lower() for x in subjects):
+            m.skip(slug, "not on the Spirituality shelf and no religious subject heading")
+            continue
+        rights = re.search(r"<dc:rights>(.*?)</dc:rights>", meta, re.S)
+        rights = rights.group(1) if rights else ""
+        if not ("United States public domain" in rights and "creativecommons.org/publicdomain/zero/1.0" in rights):
+            m.skip(slug, f"dc:rights is not the US public domain + CC0 statement: {rights[:120]!r}")
+            continue
+        dest = out / src["id"] / f"{name}.epub"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(blob)
+        m.add(dest, url.replace("?source=download", ""), "CC0-1.0 (US public domain)")
+        print(f"  [{i + 1}/{len(slugs)}] kept {slug}")
+    m.save()
+
+
+# ---------------------------------------------------------------- Wikisource
+
+# English Wikisource works filed under Christianity, sermons, theology, hymns and Bible categories.
+# Wikisource hosts only public-domain or freely licensed works, and its own contributions
+# (transcription, proofreading, translations made there) are CC BY-SA 4.0. Each work's license
+# category is checked: public-domain (PD-*) or CC BY-SA / CC BY / CC0 only.
+WS_API = "https://en.wikisource.org/w/api.php"
+WS_ROOTS = ("Christianity", "Sermons", "Theology", "Christian theology", "Hymns", "Bible",
+            "Bible commentaries", "Protestantism", "Baptists", "Puritans")
+WS_SKIP_CAT = re.compile(r"^(EB\d|EB1|NIE|DNB|CE\d|Catholic Encyclopedia|Encyclop|Author|Portal|Index|"
+                         r"Works by|.*\bworks$|.*periodicals?$|Satan|Christmas film|Christmas in art|"
+                         r"Royal Christmas Message|Hymn tunes|Branch Davidians)", re.I)
+WS_SKIP_TITLE = re.compile(r"\((\d{4} )?(film|poster|advertisement|newspaper)\)$", re.I)
+WS_LICENSE_OK = re.compile(r"^(PD-.*|CC-BY-SA-[\d.]+|CC-BY-[\d.]+|CC-Zero|CC0|Wikisource translations)$", re.I)
+WS_LICENSE_BAD = re.compile(r"^(CC-BY(-SA)?-NC.*|CC-BY-ND.*|CC-BY-NC.*|Copyright.*|Possible copyright.*|.*fair use.*)$", re.I)
+WS_MAX_DEPTH = 3
+
+
+def ws_api(**params):
+    params.update(format="json", formatversion="2")
+    return json.loads(http_get(WS_API + "?" + urllib.parse.urlencode(params), delay=0.5))
+
+
+def ws_works():
+    """Root pages (no '/') in the selected category trees, walked to WS_MAX_DEPTH."""
+    seen_cats, works = set(), set()
+    queue = [(c, 0) for c in WS_ROOTS]
+    while queue:
+        cat, depth = queue.pop(0)
+        if cat in seen_cats:
+            continue
+        seen_cats.add(cat)
+        cont = {}
+        while True:
+            j = ws_api(action="query", list="categorymembers", cmtitle=f"Category:{cat}",
+                       cmtype="page|subcat", cmlimit="500", **cont)
+            for p in j["query"]["categorymembers"]:
+                if p["ns"] == 14:
+                    sub = p["title"].split(":", 1)[1]
+                    if depth < WS_MAX_DEPTH and not WS_SKIP_CAT.match(sub):
+                        queue.append((sub, depth + 1))
+                elif p["ns"] == 0 and not WS_SKIP_TITLE.search(p["title"].split("/")[0]):
+                    works.add(p["title"].split("/")[0])
+            if "continue" not in j:
+                break
+            cont = {"cmcontinue": j["continue"]["cmcontinue"]}
+    return sorted(works)
+
+
+class _WSText(html_parser.HTMLParser):
+    """Strip a rendered Wikisource page to text, dropping headers, license boxes, navigation and styles."""
+    SKIP_CLASSES = re.compile(r"wst-header|licenseContainer|wst-license|ws-noexport|mw-editsection|"
+                              r"reference|noprint|navbox|ws-pagenum|pagenum|mw-references", re.I)
+    BLOCK = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "blockquote", "dd", "dt", "poem"}
+    VOID = {"br", "img", "hr", "meta", "link", "input", "wbr", "col", "source"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts, self.stack, self.skip = [], [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.VOID:
+            if tag == "br" and not self.skip:
+                self.parts.append("\n")
+            return
+        a = dict(attrs)
+        cls = a.get("class") or ""
+        hide = (tag in ("style", "script") or bool(self.SKIP_CLASSES.search(cls))
+                or (a.get("id") or "") in ("headertemplate", "ws-data"))
+        self.stack.append(hide)
+        if hide:
+            self.skip += 1
+        if tag in self.BLOCK and not self.skip:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in self.VOID or not self.stack:
+            return
+        if self.stack.pop():
+            self.skip -= 1
+        if tag in self.BLOCK and not self.skip:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+    def text(self):
+        t = "".join(self.parts)
+        t = re.sub(r"[ \t\r\f\v]+", " ", t)
+        t = re.sub(r" *\n *", "\n", t)
+        return re.sub(r"\n{3,}", "\n\n", t).strip() + "\n"
+
+
+def ws_page_text(title):
+    j = ws_api(action="parse", page=title, prop="text", disablelimitreport="1", disableeditsection="1")
+    p = _WSText()
+    p.feed(j["parse"]["text"])
+    return p.text()
+
+
+def ws_license(cats):
+    """Return (license, None) if the work's license categories are open, else (None, reason)."""
+    lic = [c for c in cats if WS_LICENSE_OK.match(c)]
+    bad = [c for c in cats if WS_LICENSE_BAD.match(c)]
+    if bad:
+        return None, f"license category {bad[0]!r}"
+    if not lic:
+        return None, "no public-domain or open license category"
+    return "; ".join(lic), None
+
+
+def fetch_wikisource(src, out, limit):
+    m = Manifest(out / src["id"], src["id"], "Public domain or CC BY-SA 4.0 (per work; Wikisource contributions CC BY-SA 4.0)")
+    works = [w for i, w in enumerate(ws_works()) if in_shard(i)]
+    if limit:
+        works = works[:limit]
+    print(f"  {len(works)} works in this shard")
+    for i, title in enumerate(works):
+        if out_of_time():
+            for rest in works[i:]:
+                m.skip(rest, "time budget reached; not fetched in this run")
+            break
+        try:
+            info = ws_api(action="query", prop="categories|info", titles=title, cllimit="max", redirects="1")
+            page = info["query"]["pages"][0]
+            if page.get("missing"):
+                m.skip(title, "page missing")
+                continue
+            cats = [c["title"].split(":", 1)[1] for c in page.get("categories", [])]
+            lic, reason = ws_license(cats)
+            if reason:
+                m.skip(title, reason)
+                continue
+            years = [int(c[:4]) for c in cats if re.fullmatch(r"\d{4} works", c)]
+            if years and min(years) > LAST_PD_YEAR and not any(c.lower().startswith(("cc-", "wikisource translations")) for c in cats) \
+                    and not any(c.startswith(("PD-US", "PD-USGov", "PD-1996", "PD-no-notice", "PD-no-renewal")) for c in cats):
+                m.skip(title, f"published {min(years)} and no US-specific public-domain category")
+                continue
+            sub, cont = [], {}
+            while True:
+                j = ws_api(action="query", list="allpages", apprefix=page["title"] + "/", apnamespace="0",
+                           aplimit="500", apfilterredir="nonredirects", **cont)
+                sub.extend(p["title"] for p in j["query"]["allpages"])
+                if "continue" not in j:
+                    break
+                cont = {"apcontinue": j["continue"]["apcontinue"]}
+            texts = [ws_page_text(page["title"])] + [f"\n\n== {t.split('/', 1)[1]} ==\n\n" + ws_page_text(t)
+                                                     for t in sub[:400]]
+        except Exception as e:  # noqa: BLE001
+            m.skip(title, f"download failed: {e}")
+            continue
+        url = "https://en.wikisource.org/wiki/" + urllib.parse.quote(page["title"].replace(" ", "_"))
+        safe = re.sub(r"[^\w\- ]", "", page["title"])[:100].strip().replace(" ", "_") or f"page{page['pageid']}"
+        dest = out / src["id"] / f"{page['pageid']}_{safe}.txt"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        share = "CC-BY-SA" in lic.upper() or "translations" in lic.lower()
+        dest.write_text(
+            f"Title: {page['title']}\nSource: {url}\nLicense categories: {lic}\n"
+            f"Rights: The work is {'licensed as shown above' if share else 'in the public domain in the USA'}. "
+            "Transcription and proofreading by Wikisource contributors, CC BY-SA 4.0 "
+            "(https://creativecommons.org/licenses/by-sa/4.0/). Credit: \"From Wikisource\" with the source link.\n"
+            + ("Note: more than 400 subpages; only the first 400 are included.\n" if len(sub) > 400 else "")
+            + "\n" + "".join(texts), encoding="utf-8")
+        m.add(dest, url, f"{lic}; Wikisource contributions CC-BY-SA-4.0")
+        if (i + 1) % 50 == 0:
+            print(f"  [{i + 1}/{len(works)}] {title}")
+    m.save()
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -590,9 +1017,9 @@ def main():
     ap.add_argument("source")
     ap.add_argument("--out", default=str(ROOT / "dist"))
     ap.add_argument("--limit", type=int, default=0, help="stop after N items (for testing)")
-    ap.add_argument("--shard", default="0/1", help="process only shard I of N, e.g. 2/4 (eBible, Sefaria, Gutenberg, archive.org)")
+    ap.add_argument("--shard", default="0/1", help="process only shard I of N, e.g. 2/4 (eBible, Sefaria, Gutenberg, archive.org, TCP, Wikisource)")
     ap.add_argument("--max-minutes", type=float, default=0,
-                    help="stop the Gutenberg and archive.org fetchers after this many minutes and keep what was "
+                    help="stop the Gutenberg, archive.org, TCP and Wikisource fetchers after this many minutes and keep what was "
                          "fetched (the rest is listed as skipped in the manifest); 0 = no limit")
     a = ap.parse_args()
     global SHARD, DEADLINE
@@ -634,6 +1061,12 @@ def main():
         fetch_archive(src, out, a.limit)
     elif src["id"] == "archive-org-pd-extended":
         fetch_archive(src, out, a.limit, extended=True)
+    elif src["id"] == "tcp-religious":
+        fetch_tcp(src, out, a.limit)
+    elif src["id"] == "standard-ebooks-religion":
+        fetch_standard_ebooks(src, out, a.limit)
+    elif src["id"] == "wikisource-christian":
+        fetch_wikisource(src, out, a.limit)
     else:
         sys.exit(f"{a.source} is {src['method']}; nothing to fetch")
 

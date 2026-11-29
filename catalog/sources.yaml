@@ -376,3 +376,55 @@ sources:
     attribution: Perseus Digital Library, Tufts University
     tier: open
     method: mirror
+
+  # ---------------- Added 2026-11-29: hand-keyed early books, Standard Ebooks, Wikisource ----------------
+  - id: tcp-religious
+    name: Text Creation Partnership transcriptions (EEBO-TCP Phase I 1473-1700, Evans-TCP early America to 1800, ECCO-TCP 18th century) on Bible, theology, sermons, worship and church life
+    upstream: https://github.com/textcreationpartnership/Texts
+    license: Public domain; each text's TEI header dedicates it under CC0 1.0 (checked per text)
+    evidence: https://www.textpartnership.net/pages/faq.html#faq11 (TCP FAQ 11, "we impose no restrictions whatever") and the CC0 availability statement in each file's teiHeader
+    tier: open
+    method: fetch
+    notes: >-
+      Hand-keyed (not OCR) transcriptions in original spelling: Puritan, Reformed, Baptist, Anglican and
+      Quaker sermons, catechisms, confessions and treatises, plus early American imprints such as the
+      Bay Psalm Book. About 32,800 texts have their own TCP GitHub repository; a work is kept when its
+      Library of Congress subject headings (TCP.csv or the TEI header) name a religious topic, or, when it
+      has none, when its title does (about 11,000 texts expected). Each file must carry the CC0 /
+      public-domain availability statement. The TEI XML is kept unchanged and a plain-text copy is made
+      beside it. The TCP holds no rights in the page images (ProQuest, Gale, Readex), so none are copied.
+      EEBO-TCP Phase II (about 35,000 more texts, public since 2020-08-01) is only in the TCP's Dropbox and
+      Box bulk folders and is not fetched yet.
+
+  - id: standard-ebooks-religion
+    name: Standard Ebooks on Christianity and spirituality (Augustine, Calvin's Institutes, Pascal, Bunyan, Thomas a Kempis, Spurgeon, Moody, Chesterton, MacDonald and others)
+    upstream: https://standardebooks.org/subjects/spirituality
+    license: CC0 1.0 (Standard Ebooks' own work) on texts believed US public domain (dc:rights checked per book)
+    evidence: https://standardebooks.org/about (CC0 dedication) and the dc:rights statement in each epub's content.opf
+    tier: open
+    method: fetch
+    notes: >-
+      Proofread, carefully formatted epubs. Only the free per-book downloads are used, never the
+      patrons-only bulk downloads. Every book on the Spirituality shelf is a candidate; books on the
+      Philosophy, Nonfiction, Biography, Memoir and Poetry shelves are kept only when a non-fiction Library of
+      Congress subject heading in the epub names a religious topic. A book is kept only if its dc:rights says the text is believed to be in
+      the US public domain and dedicates Standard Ebooks' work under CC0. The Spirituality shelf also holds some
+      non-Christian works (for example the Tao Te Ching and Gandhi's autobiography); they are kept as
+      reference. Some books may still be copyrighted outside the USA.
+
+  - id: wikisource-christian
+    name: English Wikisource works filed under Christianity, sermons, theology, hymns, Bible, Protestantism, Baptists and Puritans (plain text)
+    upstream: https://en.wikisource.org/wiki/Category:Christianity
+    license: Public domain in the USA, or CC BY-SA 4.0 (per work); Wikisource's transcription and proofreading are CC BY-SA 4.0
+    evidence: https://en.wikisource.org/wiki/Wikisource:Copyright_policy and each work's license category
+    tier: open
+    method: fetch
+    attribution: From Wikisource (https://en.wikisource.org), CC BY-SA 4.0; give the work's source link
+    notes: >-
+      Uses the MediaWiki API only (the ws-export tool has a bot check, so it is not used). A work is kept
+      only if it carries a public-domain (PD-*) or CC BY-SA / CC BY / CC0 license category and no NC, ND,
+      copyright or fair-use category; works published after 1930 also need a US-specific public-domain
+      category. Encyclopedia articles (Britannica, Catholic Encyclopedia, DNB and similar), films, posters and
+      hymn-tune scores are not walked; about 1,600 works are candidates.
+      Because Wikisource's contributions are CC BY-SA, an edited copy of these texts must also be shared
+      under CC BY-SA; quoting with credit is fine. Up to 400 subpages are joined into one file per work.
