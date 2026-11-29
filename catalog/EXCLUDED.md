@@ -4,7 +4,7 @@ These sources were reviewed on 2026-11-25 (two passes) and are **not** collected
 
 | Source | Why it is excluded |
 | --- | --- |
-| Christian Classics Ethereal Library (ccel.org) | Its [copyright policy](https://www.ccel.org/about/copyright.html) allows personal, educational and non-profit use only, and requires permission to republish. Get the same public-domain works from Project Gutenberg or Wikisource instead. |
+| Christian Classics Ethereal Library (ccel.org) | Its [copyright policy](https://www.ccel.org/about/copyright.html) allows personal, educational and non-profit use only, and requires permission to republish. Get the same public-domain works from Project Gutenberg or Wikisource instead. Permission has been requested from CCEL (2026-11); nothing is added unless written permission covers commercial use. |
 | HistoricalChristianFaith/Commentaries-Database | Its LICENSE says some entries are excerpts of works still under copyright, included as fair use. Fair use does not carry over to a redistributed library. |
 | NonlinearFruit/Creeds.json | Its README says the repo as a whole is not licensed for reuse, and lists several copyrighted texts and translations. |
 | robertrouse/theographic-bible-metadata | Licensed CC BY-SA, but built from sources with their own terms (a copyrighted chronology, CCEL's Easton XML, Digital Manna). |
@@ -34,3 +34,4 @@ These sources were reviewed on 2026-11-25 (two passes) and are **not** collected
 | ETCBC BHSA, Dead Sea Scrolls and Peshitta databases | CC BY-NC 4.0. Non-commercial material is excluded because the library also feeds paid study material. |
 | 748 eBible.org translations licensed CC BY-NC-ND | Non-commercial; excluded for the same reason. Listed in `catalog/ebible-licenses.csv`. |
 | Sefaria text versions licensed CC BY-NC | Non-commercial; the Sefaria fetcher skips them. |
+| HathiTrust full-text volumes | Not added (2026-11-29). Its website sits behind a bot check, so an automated monthly build cannot fetch from it, and bulk datasets need a signed request. Google-digitized public-domain volumes also carry Google's request to limit use to non-commercial purposes. The same public-domain books are usually on the Internet Archive, which is already collected. |
