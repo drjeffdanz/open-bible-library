@@ -91,7 +91,14 @@ def http_get(url, retries=4, delay=1.0):
             if attempt == retries - 1:
                 raise
             print(f"  retry {attempt + 1} for {url}: {e}", file=sys.stderr)
-            time.sleep(2 ** attempt * 2)
+            wait = 2 ** attempt * 2
+            if getattr(e, "code", None) == 429:
+                # Rate limited: honour Retry-After, and back off far longer than for a network error.
+                try:
+                    wait = max(int(e.headers.get("Retry-After", "0")), 60 * (attempt + 1))
+                except (TypeError, ValueError):
+                    wait = 60 * (attempt + 1)
+            time.sleep(wait)
     return None
 
 
@@ -776,6 +783,9 @@ def fetch_tcp(src, out, limit):
 # Standard Ebooks dedicates its own work to the public domain (CC0) and releases only texts it
 # believes are US public domain (standardebooks.org/about). Each epub's dc:rights says so and is checked.
 SE_BASE = "https://standardebooks.org"
+# Seconds between epub downloads. At 2 s the site answered 429 Too Many Requests after about 40 books
+# (run 46313515198), so the job goes slowly: about 300 candidates take roughly 1 hour.
+SE_DELAY = 10
 SE_KEEP_ALL = ("spirituality",)
 # Other shelves are searched too (Calvin's Institutes, Augustine's Confessions and Pascal sit under
 # Philosophy or Nonfiction); a book from them is kept only if a Library of Congress subject heading in its
@@ -816,7 +826,7 @@ def fetch_standard_ebooks(src, out, limit):
         name = slug.replace("/", "_")
         url = f"{SE_BASE}/ebooks/{slug}/downloads/{name}.epub?source=download"
         try:
-            blob = http_get(url, delay=2)
+            blob = http_get(url, retries=6, delay=SE_DELAY)
             z = zipfile.ZipFile(io.BytesIO(blob))
             opf = next(n for n in z.namelist() if n.endswith(".opf"))
             meta = z.read(opf).decode("utf-8", "replace")
