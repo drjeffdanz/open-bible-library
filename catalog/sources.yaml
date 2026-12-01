@@ -397,20 +397,20 @@ sources:
       Box bulk folders and is not fetched yet.
 
   - id: standard-ebooks-religion
-    name: Standard Ebooks on Christianity and spirituality (Augustine, Calvin's Institutes, Pascal, Bunyan, Thomas a Kempis, Spurgeon, Moody, Chesterton, MacDonald and others)
+    name: Standard Ebooks religious works (Augustine, Aquinas, Calvin's Institutes, Pascal, Bunyan, Thomas a Kempis, Francis de Sales, the Olney Hymns, Milton, Chesterton and others)
     upstream: https://standardebooks.org/subjects/spirituality
     license: CC0 1.0 (Standard Ebooks' own work) on texts believed US public domain (dc:rights checked per book)
     evidence: https://standardebooks.org/about (CC0 dedication) and the dc:rights statement in each epub's content.opf
     tier: open
     method: fetch
     notes: >-
-      Proofread, carefully formatted epubs. Only the free per-book downloads are used, never the
-      patrons-only bulk downloads. Every book on the Spirituality shelf is a candidate; books on the
-      Philosophy, Nonfiction, Biography, Memoir and Poetry shelves are kept only when a non-fiction Library of
-      Congress subject heading in the epub names a religious topic. A book is kept only if its dc:rights says the text is believed to be in
-      the US public domain and dedicates Standard Ebooks' work under CC0. The Spirituality shelf also holds some
-      non-Christian works (for example the Tao Te Ching and Gandhi's autobiography); they are kept as
-      reference. Some books may still be copyrighted outside the USA.
+      Proofread, carefully formatted epubs. Only the books on the hand-checked list in
+      catalog/standard-ebooks-religion.txt are fetched, using the free per-book downloads, never the
+      patrons-only bulk downloads. Standard Ebooks rate-limits bulk downloading, so each run takes at most
+      12 books, one every 90 seconds, stops at the first HTTP 429, and keeps the books earlier runs fetched.
+      A book is kept only if its dc:rights says the text is believed to be in the US public domain and
+      dedicates Standard Ebooks' work under CC0. A few works from other faiths (the Tao Te Ching, Gitanjali,
+      Gandhi's autobiography) are kept as reference. Some books may still be copyrighted outside the USA.
 
   - id: wikisource-christian
     name: English Wikisource works filed under Christianity, sermons, theology, hymns, Bible, Protestantism, Baptists and Puritans (plain text)

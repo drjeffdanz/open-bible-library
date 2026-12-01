@@ -283,6 +283,22 @@ jobs:
           python-version: "3.12"
       - run: pip install pyyaml==6.0.2
         if: env.SELECTED == 'true'
+      - name: Restore books from earlier runs
+        # Standard Ebooks is fetched a few books per run (it rate-limits bulk downloads), so each run
+        # starts from the newest earlier upload of this source and adds to it.
+        if: env.SELECTED == 'true' && matrix.source == 'standard-ebooks-religion'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="${{ matrix.source }}-shard$(echo '${{ matrix.shard }}' | sed 's#/#of#')"
+          mkdir -p dist prev
+          for t in "${{ needs.tag.outputs.tag }}" $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=24" --jq '.[].tag_name'); do
+            if gh release download "$t" -R "$GITHUB_REPOSITORY" -p "${name}.tar.gz.part*" -D prev 2>/dev/null; then
+              echo "Restoring $name from $t"
+              cat prev/${name}.tar.gz.part* | tar -xz -C dist
+              break
+            fi
+          done
       - name: Fetch
         if: env.SELECTED == 'true'
         # -u: unbuffered, so progress shows in the log. --max-minutes leaves time to pack and upload

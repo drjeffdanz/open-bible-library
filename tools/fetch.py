@@ -783,70 +783,72 @@ def fetch_tcp(src, out, limit):
 # Standard Ebooks dedicates its own work to the public domain (CC0) and releases only texts it
 # believes are US public domain (standardebooks.org/about). Each epub's dc:rights says so and is checked.
 SE_BASE = "https://standardebooks.org"
-# Seconds between epub downloads. At 2 s the site answered 429 Too Many Requests after about 40 books
-# (run 46313515198), so the job goes slowly: about 300 candidates take roughly 1 hour.
-SE_DELAY = 10
-SE_KEEP_ALL = ("spirituality",)
-# Other shelves are searched too (Calvin's Institutes, Augustine's Confessions and Pascal sit under
-# Philosophy or Nonfiction); a book from them is kept only if a Library of Congress subject heading in its
-# epub names a religious topic.
-SE_FILTERED = ("philosophy", "nonfiction", "biography", "autobiography", "memoir", "poetry")
-SE_RELIGION = re.compile(
-    r"bible|theolog|sermon|christian|church|catechism|creed|prayer|devotion|puritan|\bgod\b|jesus|christ|"
-    r"religio|mystic|saints|hymn|psalm|spiritual|apologetic|salvation|faith|sacrament|clergy|missions|"
-    r"reformation|protestant|catholic|monast|quaker|friends, society", re.I)
+# The books to fetch: a hand-checked list of religious works, one path per line.
+SE_LIST = ROOT / "catalog" / "standard-ebooks-religion.txt"
+# Standard Ebooks answers bulk downloading with HTTP 429 Too Many Requests, even at one book every
+# 10 seconds (runs 46313515198 and 46328018793), and makes bulk downloads a patrons-only feature.
+# So each run takes only a few books, slowly, and stops at the first refusal. Books from earlier runs
+# are restored into the output folder by the Build archive workflow and kept without downloading again.
+SE_DELAY = 90
+SE_PER_RUN = 12
 
 
-def se_list(subject):
-    slugs, page = [], 1
-    while True:
-        html = http_get(f"{SE_BASE}/subjects/{subject}?per-page=48&page={page}", delay=2).decode("utf-8", "replace")
-        found = [s for s in dict.fromkeys(re.findall(r'href="/ebooks/([a-z0-9-]+/[a-z0-9-]+(?:/[a-z0-9_-]+)?)"', html))
-                 if "/downloads" not in s and "/text" not in s]
-        new = [s for s in found if s not in slugs]
-        if not new:
-            return slugs
-        slugs.extend(new)
-        page += 1
+def se_slugs():
+    return [ln.strip() for ln in SE_LIST.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.startswith("#")]
 
 
 def fetch_standard_ebooks(src, out, limit):
-    m = Manifest(out / src["id"], src["id"], "CC0 1.0 / US public domain (dc:rights checked per book)")
-    keep_all, slugs = set(), []
-    for subj in SE_KEEP_ALL + SE_FILTERED:
-        for s in se_list(subj):
-            if subj in SE_KEEP_ALL:
-                keep_all.add(s)
-            if s not in slugs:
-                slugs.append(s)
-    if limit:
-        slugs = slugs[:limit]
-    print(f"  {len(slugs)} candidate books ({len(keep_all)} on the Spirituality shelf)")
-    for i, slug in enumerate(slugs):
+    dest_dir = out / src["id"]
+    m = Manifest(dest_dir, src["id"], "CC0 1.0 / US public domain (dc:rights checked per book)")
+    slugs = se_slugs()
+    wanted = set(slugs)
+    # Keep books already fetched by an earlier run, if they are still on the list.
+    held = set()
+    if m.path.exists():
+        for f in json.loads(m.path.read_text(encoding="utf-8")).get("files", []):
+            slug = f["url"].split("/ebooks/", 1)[-1].split("/downloads/", 1)[0]
+            path = Path(f["path"])
+            if slug in wanted and path.exists():
+                m.data["files"].append(f)
+                held.add(slug)
+            elif path.exists():
+                path.unlink()  # dropped from the list
+    todo = [s for s in slugs if s not in held]
+    per_run = limit or SE_PER_RUN
+    print(f"  {len(slugs)} books on the list, {len(held)} kept from earlier runs, {len(todo)} to fetch "
+          f"(at most {per_run} this run)")
+    got, stopped = 0, None
+    for slug in todo:
+        if stopped or got >= per_run or out_of_time():
+            m.skip(slug, f"not fetched in this run{f' ({stopped})' if stopped else ''}; a later run picks it up")
+            continue
         name = slug.replace("/", "_")
         url = f"{SE_BASE}/ebooks/{slug}/downloads/{name}.epub?source=download"
         try:
-            blob = http_get(url, retries=6, delay=SE_DELAY)
+            blob = http_get(url, retries=2, delay=SE_DELAY)
             z = zipfile.ZipFile(io.BytesIO(blob))
             opf = next(n for n in z.namelist() if n.endswith(".opf"))
             meta = z.read(opf).decode("utf-8", "replace")
         except Exception as e:  # noqa: BLE001
-            m.skip(slug, f"download or epub read failed: {e}")
-            continue
-        subjects = re.findall(r"<dc:subject[^>]*>([^<]*)</dc:subject>", meta)
-        if slug not in keep_all and not any(SE_RELIGION.search(x) and "fiction" not in x.lower() for x in subjects):
-            m.skip(slug, "not on the Spirituality shelf and no religious subject heading")
+            if getattr(e, "code", None) == 429:
+                stopped = "the site asked us to slow down (HTTP 429)"
+                print(f"  {stopped}; stopping this run")
+                m.skip(slug, f"not fetched in this run ({stopped}); a later run picks it up")
+            else:
+                m.skip(slug, f"download or epub read failed: {e}")
             continue
         rights = re.search(r"<dc:rights>(.*?)</dc:rights>", meta, re.S)
         rights = rights.group(1) if rights else ""
         if not ("United States public domain" in rights and "creativecommons.org/publicdomain/zero/1.0" in rights):
             m.skip(slug, f"dc:rights is not the US public domain + CC0 statement: {rights[:120]!r}")
             continue
-        dest = out / src["id"] / f"{name}.epub"
+        dest = dest_dir / f"{name}.epub"
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(blob)
         m.add(dest, url.replace("?source=download", ""), "CC0-1.0 (US public domain)")
-        print(f"  [{i + 1}/{len(slugs)}] kept {slug}")
+        got += 1
+        print(f"  kept {slug}")
     m.save()
 
 

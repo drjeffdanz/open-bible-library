@@ -1,0 +1,62 @@
+# Standard Ebooks books fetched by the standard-ebooks-religion source (tools/fetch.py).
+# One book per line: the path after https://standardebooks.org/ebooks/
+# Hand-checked list of religious works (decided 2026-12-01). Standard Ebooks answers bulk downloading
+# with HTTP 429, so the fetcher takes only a few books per run and keeps the ones it already has.
+# Every book is still checked: its dc:rights must say US public domain and CC0.
+# Left out on purpose: novels (Ben-Hur, Quo Vadis, Demian, Siddhartha, Of One Blood, The Necromancers,
+# Mary Olivier, The Pilgrim Kamanita, MacDonald's short fiction, The Four Men), and books that are not
+# religious works (Polynesian Mythology, Malleus Maleficarum, Tusculan Disputations, The Age of Reason).
+
+# Theology, church fathers and church history
+augustine-of-hippo/confessions/j-g-pilkington
+augustine-of-hippo/the-city-of-god/marcus-dods_george-wilson_j-j-smith
+augustine-of-hippo/on-christian-doctrine
+gregory-of-nyssa/on-the-making-of-man/william-moore_henry-austin-wilson
+bede/ecclesiastical-history-of-the-english-people/a-m-sellar
+thomas-aquinas/summa-theologica
+john-calvin/institutes-of-the-christian-religion
+blaise-pascal/pensees
+blaise-pascal/the-provincial-letters
+soren-kierkegaard/fear-and-trembling
+david-friedrich-strauss/the-life-of-jesus-critically-examined/george-eliot
+g-k-chesterton/orthodoxy
+g-k-chesterton/heretics
+g-k-chesterton/the-everlasting-man
+leo-tolstoy/the-kingdom-of-god-is-within-you/leo-wiener
+leo-tolstoy/a-confession/aylmer-maude
+jonathan-dymond/an-inquiry-into-the-accordancy-of-war-with-the-principles-of-christianity
+anonymous/barlaam-and-ioasaph/george-ratcliffe-woodward_harold-mattingly
+boethius/the-consolation-of-philosophy/h-r-james
+
+# Devotion, sermons and preaching
+thomas-a-kempis/the-imitation-of-christ/william-benham
+francis-de-sales/introduction-to-the-devout-life/allan-ross
+john-bunyan/the-pilgrims-progress
+a-w-tozer/the-pursuit-of-god
+archibald-alexander/a-day-at-a-time
+d-l-moody/the-way-to-god-and-how-to-find-it
+c-h-spurgeon/the-art-of-illustration
+george-macdonald/unspoken-sermons
+evelyn-underhill/practical-mysticism
+hilaire-belloc/the-path-to-rome
+kahlil-gibran/jesus-the-son-of-man
+
+# Hymns and religious poetry
+john-newton_william-cowper/olney-hymns
+john-milton/paradise-lost
+john-milton/poetry
+john-milton/samson-agonistes
+john-donne/poetry
+gerard-manley-hopkins/poetry
+john-henry-newman/verses-on-various-occasions
+phillis-wheatley/poems-on-various-subjects-religious-and-moral
+philip-james-bailey/festus
+dante-alighieri/the-divine-comedy/henry-wadsworth-longfellow
+
+# Religion in history and society, and other faiths (reference)
+william-james/the-varieties-of-religious-experience
+max-weber/the-protestant-ethic-and-the-spirit-of-capitalism/talcott-parsons
+r-h-tawney/religion-and-the-rise-of-capitalism
+mahatma-gandhi/the-story-of-my-experiments-with-truth/mahadev-desai
+rabindranath-tagore/gitanjali
+laozi/tao-te-ching/james-legge
