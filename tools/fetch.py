@@ -608,8 +608,8 @@ def fetch_archive(src, out, limit, extended=False):
 # Evans-TCP (early American imprints to 1800) and ECCO-TCP (18th-century British books). The TCP
 # says the texts are public domain and free of all restrictions (textpartnership.net FAQ 11), and
 # each file's TEI header dedicates it to the public domain under CC0. The per-text GitHub
-# repositories hold EEBO Phase I, Evans and ECCO; EEBO Phase II (about 35,000 texts) is only in the
-# TCP's Dropbox/Box bulk folders and is not fetched yet.
+# repositories hold EEBO Phase I, Evans and ECCO; EEBO Phase II is fetched from the TCP's Box folder
+# by fetch_tcp_phase2 below.
 TCP_INDEX = "https://raw.githubusercontent.com/textcreationpartnership/Texts/master/"
 TCP_RAW = "https://raw.githubusercontent.com/textcreationpartnership/{id}/master/{id}.xml"
 TEI_NS = "{http://www.tei-c.org/ns/1.0}"
@@ -666,8 +666,9 @@ def tei_text(elem):
         line.clear()
 
     def walk(e):
-        tag = e.tag.replace(TEI_NS, "")
-        if tag in ("pb", "milestone", "figDesc"):
+        # Lower-cased so the same walker reads TEI P5 (lower case, namespaced) and TCP P4 (upper case).
+        tag = e.tag.replace(TEI_NS, "").lower() if isinstance(e.tag, str) else ""
+        if tag in ("pb", "milestone", "figdesc", "idg", ""):
             pass
         elif tag == "g" and "EOLhyphen" in (e.get("ref") or ""):
             pass
@@ -690,7 +691,8 @@ def tei_text(elem):
 
     walk(elem)
     flush()
-    return "\n".join(out) + "\n"
+    # TCP P4 files mark a word broken across lines with U+2223; rejoin it.
+    return re.sub(r"\s*\u2223\s*", "", "\n".join(out)) + "\n"
 
 
 def fetch_tcp_item(tid, row, out, src_id, m):
@@ -775,6 +777,175 @@ def fetch_tcp(src, out, limit):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(work, ids))
+    m.save()
+
+
+# ---------------------------------------------------------------- EEBO-TCP Phase II (TCP bulk folder on Box)
+
+# EEBO-TCP Phase II: about 28,000 more hand-keyed early English books (1473-1700), released to the
+# public on 2020-08-01. "There is no difference between the two phases now" and "we impose no
+# restrictions whatever" (textpartnership.net FAQ 8, 10 and 11); each file's AVAILABILITY statement
+# waives all rights under CC0 1.0 and is checked per text. Phase II has no per-text GitHub
+# repositories, so it comes from the TCP's own bulk folder on Box (linked from FAQ 5): 15 zip files of
+# TCP P4 XML (A0..A9, B0..B4), each about 1-180 MB. The Dropbox copy redirects to random download
+# hosts, so Box is used. TCP.csv still lists Phase II texts as "Restricted" (it predates the release).
+TCP2_BOX_SHARE = "jjzmnrx98dkvanipopz3nxkvymnjccht"  # app.box.com/s/<this>: the TCP's "eebo_all" folder
+TCP2_BOX_FOLDER = 142422035597  # eebo_all/eebo_phase2/P4_XML_TCP_Ph2
+
+
+def box_folder_items(share, folder):
+    """Files in a public Box shared folder, read from the page's embedded JSON (no API key needed)."""
+    items, page = [], 1
+    while True:
+        url = f"https://app.box.com/s/{share}/folder/{folder}?page={page}"
+        html = http_get(url).decode("utf-8", "replace")
+        m = re.search(r"postStreamData = (\{.*?\});\s*</script>", html, re.S)
+        if not m:
+            raise RuntimeError(f"Box page layout changed: no item list in {url}")
+        sf = json.loads(m.group(1)).get("/app-api/enduserapp/shared-folder", {})
+        if sf.get("currentFolderID") != folder:
+            raise RuntimeError(f"Box returned folder {sf.get('currentFolderID')} instead of {folder}")
+        items += sf.get("items", [])
+        if page >= int(sf.get("pageCount") or 1):
+            return items
+        page += 1
+
+
+def box_file_url(share, file_id):
+    return ("https://app.box.com/index.php?rm=box_download_shared_file"
+            f"&shared_name={share}&file_id=f_{file_id}")
+
+
+def fetch_tcp_p4_item(tid, raw, row, out, src_id, m, url):
+    """Keep one TCP P4 XML text if it is CC0/public domain and on a religious topic."""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as e:
+        m.skip(tid, f"XML parse failed: {e}")
+        return
+    header = root.find("HEADER")
+    if header is None:
+        m.skip(tid, "no HEADER")
+        return
+    avail = header.find(".//AVAILABILITY")
+    avail_text = " ".join(avail.itertext()) if avail is not None else ""
+    if not TCP_FREE.search(avail_text) or re.search(r"non-?commercial|by-nc|all rights reserved", avail_text, re.I):
+        m.skip(tid, f"availability statement is not CC0/public domain: {avail_text[:120]!r}")
+        return
+    first = lambda path: re.sub(r"\s+", " ", " ".join(header.find(path).itertext())).strip() \
+        if header.find(path) is not None else ""  # noqa: E731
+    title = first(".//SOURCEDESC//TITLE") or first(".//TITLE") or (row or {}).get("Title", "")
+    terms = (row or {}).get("Terms", "") or "; ".join(" ".join(t.itertext()) for t in header.iter("TERM"))
+    if not tcp_topic(terms, title):
+        m.skip(tid, "not on a Bible, theology or church topic")
+        return
+    author = first(".//SOURCEDESC//AUTHOR") or (row or {}).get("Author", "")
+    date = first(".//SOURCEDESC//DATE") or (row or {}).get("Date", "")
+    body = root.find("EEBO")
+    if body is None:
+        m.skip(tid, "no EEBO text element")
+        return
+    dest = out / src_id / tid[:3]
+    dest.mkdir(parents=True, exist_ok=True)
+    xml_path = dest / f"{tid}.P4.xml"
+    xml_path.write_bytes(raw)
+    txt_path = dest / f"{tid}.txt"
+    txt_path.write_text(
+        f"Title: {title}\nAuthor: {author}\nPublished: {date}\nTCP id: {tid} (EEBO-TCP Phase II)\n"
+        f"Source: {url}\n"
+        "Rights: Public domain. Keyed and encoded by the Text Creation Partnership, which dedicates "
+        "its transcriptions to the public domain (CC0 1.0). Original spelling is kept.\n\n"
+        + tei_text(body), encoding="utf-8")
+    m.add(xml_path, url, "CC0-1.0 (public domain)")
+    m.add(txt_path, url, "CC0-1.0 (public domain)")
+
+
+def fetch_tcp_phase2(src, out, limit):
+    m = Manifest(out / src["id"], src["id"], "CC0 1.0 / public domain (TCP availability statement, checked per text)")
+    cat = tcp_catalog()
+    phase1 = set(tcp_ids())  # already collected by tcp-religious
+    zips = sorted((i for i in box_folder_items(TCP2_BOX_SHARE, TCP2_BOX_FOLDER)
+                   if i.get("type") == "file" and i["name"].endswith(".zip")), key=lambda i: i["name"])
+    print(f"  {len(zips)} Phase II zip files in the TCP Box folder: {', '.join(z['name'] for z in zips)}")
+    mine = [z for i, z in enumerate(zips) if in_shard(i)]
+    kept = 0
+    for z in mine:
+        if out_of_time():
+            m.skip(z["name"], "time budget reached; not fetched in this run")
+            continue
+        url = box_file_url(TCP2_BOX_SHARE, z["id"])
+        print(f"  downloading {z['name']} ({int(z.get('itemSize') or 0) // 1_000_000} MB)")
+        data = http_get_resumable(url)
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            for name in sorted(zf.namelist()):
+                mt = re.search(r"([AB]\d{5}(?:\.\d+)?)\.P4\.xml$", name)
+                if not mt:
+                    continue
+                tid = mt.group(1)
+                if tid in phase1:
+                    m.skip(tid, "already collected from the TCP's GitHub repositories (tcp-religious)")
+                    continue
+                row = cat.get(tid)
+                if row is not None and row.get("Status") not in ("Free", "Restricted"):
+                    m.skip(tid, f"TCP.csv status {row.get('Status')!r}")
+                    continue
+                file_url = f"{url}#{name}"
+                fetch_tcp_p4_item(tid, zf.read(name), row, out, src["id"], m, file_url)
+                kept += 1
+                if limit and kept >= limit:
+                    break
+        if limit and kept >= limit:
+            break
+    m.save()
+
+
+# ---------------------------------------------------------------- unfoldingWord (Door43)
+
+# unfoldingWord's English Bible-study resources: translation notes, questions, key-word articles,
+# Translation Academy, Open Bible Stories with study notes, Greek/Hebrew/Aramaic grammars and the
+# literal (ULT) and simplified (UST) texts. Every resource's manifest.yaml says "rights: CC BY-SA 4.0",
+# which is checked per resource. The production catalog on git.door43.org lists the current release
+# of each resource; the release zip is unpacked unchanged.
+DOOR43 = "https://git.door43.org"
+UW_RIGHTS_OK = {"cc by-sa 4.0", "cc by 4.0", "cc0 1.0", "public domain"}
+
+
+def fetch_unfoldingword(src, out, limit):
+    m = Manifest(out / src["id"], src["id"], "CC BY-SA 4.0 (manifest.yaml rights, checked per resource)")
+    url = f"{DOOR43}/api/v1/catalog/search?owner=unfoldingWord&lang=en&stage=prod&limit=100"
+    entries = json.loads(http_get(url))["data"]
+    entries = [e for i, e in enumerate(sorted(entries, key=lambda e: e["name"])) if in_shard(i)]
+    if limit:
+        entries = entries[:limit]
+    print(f"  {len(entries)} unfoldingWord resources")
+    for e in entries:
+        name, tag, zurl = e["name"], (e.get("release") or {}).get("tag_name") or e.get("branch_or_tag_name"), e["zipball_url"]
+        try:
+            data = http_get_resumable(zurl)
+            zf = zipfile.ZipFile(io.BytesIO(data))
+        except Exception as ex:  # noqa: BLE001
+            m.skip(name, f"download failed: {ex}")
+            continue
+        manifest = next((n for n in zf.namelist() if n.count("/") == 1 and n.endswith("/manifest.yaml")), None)
+        if not manifest:
+            m.skip(name, "no manifest.yaml in the release zip")
+            continue
+        meta = yaml.safe_load(zf.read(manifest)) or {}
+        rights = str((meta.get("dublin_core") or {}).get("rights", "")).strip().strip("'\"")
+        if rights.lower() not in UW_RIGHTS_OK:
+            m.skip(name, f"rights {rights!r} is not an open license")
+            continue
+        dest = out / src["id"] / f"{name}_{tag}"
+        for n in zf.namelist():
+            if n.endswith("/") or "/.git" in n:
+                continue
+            rel = n.split("/", 1)[1] if "/" in n else n
+            p = dest / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(zf.read(n))
+            m.add(p, f"{zurl}#{rel}", rights)
+        print(f"  {name} {tag}: {rights}")
     m.save()
 
 
@@ -1075,6 +1246,10 @@ def main():
         fetch_archive(src, out, a.limit, extended=True)
     elif src["id"] == "tcp-religious":
         fetch_tcp(src, out, a.limit)
+    elif src["id"] == "tcp-eebo-phase2":
+        fetch_tcp_phase2(src, out, a.limit)
+    elif src["id"] == "unfoldingword-en":
+        fetch_unfoldingword(src, out, a.limit)
     elif src["id"] == "standard-ebooks-religion":
         fetch_standard_ebooks(src, out, a.limit)
     elif src["id"] == "wikisource-christian":

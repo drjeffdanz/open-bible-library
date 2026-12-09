@@ -393,8 +393,26 @@ sources:
       has none, when its title does (about 11,000 texts expected). Each file must carry the CC0 /
       public-domain availability statement. The TEI XML is kept unchanged and a plain-text copy is made
       beside it. The TCP holds no rights in the page images (ProQuest, Gale, Readex), so none are copied.
-      EEBO-TCP Phase II (about 35,000 more texts, public since 2020-08-01) is only in the TCP's Dropbox and
-      Box bulk folders and is not fetched yet.
+      EEBO-TCP Phase II (about 28,000 more texts, public since 2020-08-01) has no per-text repositories and
+      is collected separately as tcp-eebo-phase2.
+
+  - id: tcp-eebo-phase2
+    name: EEBO-TCP Phase II transcriptions (early English books 1473-1700) on Bible, theology, sermons, worship and church life
+    upstream: https://app.box.com/s/jjzmnrx98dkvanipopz3nxkvymnjccht
+    license: Public domain; each text's AVAILABILITY statement waives all rights under CC0 1.0 (checked per text)
+    evidence: https://www.textpartnership.net/pages/faq.html (FAQ 5 links this Box folder; FAQ 8, 10 and 11, "we impose no restrictions whatever") and the CC0 availability statement in each file's HEADER
+    tier: open
+    method: fetch
+    notes: >-
+      The second half of EEBO-TCP, released to the public on 2020-08-01; the TCP says there is no longer any
+      difference between the two phases. These texts are not in the TCP's per-text GitHub repositories, so
+      they come from the TCP's own bulk folder on Box (eebo_all/eebo_phase2/P4_XML_TCP_Ph2: 15 zip files of
+      TCP P4 XML, about 1.6 GB). The Dropbox copy redirects to random download hosts and is not used. The same
+      religious-topic filter as tcp-religious is applied to the TCP.csv subject headings (about 12,500 of
+      28,462 texts expected), texts already in tcp-religious are skipped, and each file must carry the CC0
+      availability statement. The P4 XML is kept unchanged and a plain-text copy is made beside it.
+      TCP.csv still marks these texts "Restricted" because it predates the 2020 release; the per-file CC0
+      statement is what is checked.
 
   - id: standard-ebooks-religion
     name: Standard Ebooks religious works (Augustine, Aquinas, Calvin's Institutes, Pascal, Bunyan, Thomas a Kempis, Francis de Sales, the Olney Hymns, Milton, Chesterton and others)
@@ -428,3 +446,21 @@ sources:
       hymn-tune scores are not walked; about 1,600 works are candidates.
       Because Wikisource's contributions are CC BY-SA, an edited copy of these texts must also be shared
       under CC BY-SA; quoting with credit is fine. Up to 400 subpages are joined into one file per work.
+
+  - id: unfoldingword-en
+    name: unfoldingWord English Bible-study resources (Translation Notes, Translation Questions, Translation Words, Translation Academy, Open Bible Stories with study notes, Greek/Hebrew/Aramaic grammars, the Literal and Simplified Texts)
+    upstream: https://git.door43.org/unfoldingWord
+    license: CC BY-SA 4.0 (manifest.yaml rights, checked per resource)
+    evidence: https://git.door43.org/unfoldingWord/en_tn/src/branch/master/LICENSE.md and the "rights" field of each resource's manifest.yaml
+    tier: open
+    method: fetch
+    attribution: unfoldingWord (https://www.unfoldingword.org), CC BY-SA 4.0; name the resource and version
+    notes: >-
+      Modern verse-by-verse notes, questions and key-term articles written for Bible translators, plus
+      Open Bible Stories and its study notes and questions. The production catalog on git.door43.org lists
+      the current release of each English resource (19 as of 2026-12); each release zip is unpacked
+      unchanged and kept only if its manifest.yaml says CC BY-SA 4.0 (or CC BY / CC0). Because of share-alike,
+      anything sold that is built from these texts must itself be shared under CC BY-SA 4.0 with credit;
+      quoting with credit is fine. "unfoldingWord" is a trademark: credit it, but do not use the name or
+      logo to brand Forge and Word products.
+
