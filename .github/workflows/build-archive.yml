@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      # 207 jobs; 10 at a time keeps the load on archive.org moderate (each job fetches 4 items at once).
+      # 213 jobs; 10 at a time keeps the load on archive.org moderate (each job fetches 4 items at once).
       max-parallel: 10
       matrix:
         include:
@@ -271,6 +271,12 @@ jobs:
           - { source: standard-ebooks-religion, shard: "0/1", tier: open }
           - { source: wikisource-christian, shard: "0/2", tier: open }
           - { source: wikisource-christian, shard: "1/2", tier: open }
+          - { source: tcp-eebo-phase2, shard: "0/5", tier: open }
+          - { source: tcp-eebo-phase2, shard: "1/5", tier: open }
+          - { source: tcp-eebo-phase2, shard: "2/5", tier: open }
+          - { source: tcp-eebo-phase2, shard: "3/5", tier: open }
+          - { source: tcp-eebo-phase2, shard: "4/5", tier: open }
+          - { source: unfoldingword-en, shard: "0/1", tier: open }
     # Skips every step when "only" names a different source (matrix values can't be used in a job-level if).
     env:
       SELECTED: ${{ github.event.inputs.only == '' || github.event.inputs.only == null || github.event.inputs.only == matrix.source }}
