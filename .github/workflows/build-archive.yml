@@ -416,7 +416,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p pkg catalog
-          cp clean/${{ matrix.source }}/CATALOG*.jsonl catalog/
+          # Named after the shard: several sources have a CATALOG-shard0of2.jsonl, and the catalog job
+          # downloads every artifact into one folder.
+          cp clean/${{ matrix.source }}/CATALOG${{ matrix.suffix }}.jsonl "catalog/${{ matrix.name }}.jsonl"
           tar -czf - clean | split -b 1900m -d -a 2 - "pkg/clean-${{ matrix.name }}.tar.gz.part"
           ls -la pkg
           gh release upload "${{ needs.tag.outputs.tag }}" pkg/* --clobber

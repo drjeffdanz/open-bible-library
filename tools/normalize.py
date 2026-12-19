@@ -753,8 +753,16 @@ def merge_catalogs(paths, out):
     that none of the new CATALOG*.jsonl files cover (so a one-source rebuild keeps the rest)."""
     def records(p):
         opener = gzip.open if str(p).endswith(".gz") else open
-        with opener(p, "rt", encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
+        out = []
+        with opener(p, "rt", encoding="utf-8", newline="\n") as f:
+            for i, line in enumerate(f, 1):
+                if not line.strip():
+                    continue
+                try:
+                    out.append(json.loads(line))
+                except json.JSONDecodeError as e:
+                    sys.exit(f"{p} line {i} is not valid JSON ({e}): {line[:200]!r}")
+        return out
 
     new = [r for p in paths if not str(p).endswith(".gz") for r in records(p)]
     rebuilt = {r["source"] for r in new}
